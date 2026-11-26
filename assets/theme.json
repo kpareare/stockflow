@@ -1,0 +1,10 @@
+{
+  "name": "Anime Sakura",
+  "seed": "#EC78A8",
+  "background": "#FFF4F8",
+  "surface": "#FFFFFF",
+  "input": "#FCE8F0",
+  "brightness": "light",
+  "revision": 2,
+  "mascot": "https://raw.githubusercontent.com/aliefridho-netizen/stockflow-android/main/assets/sakura_mascot.gif"
+}

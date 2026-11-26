@@ -1,0 +1,168 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android platform project
+        run: flutter create --platforms=android --org com.stockflow.app --project-name stockflow .
+
+      - name: Ensure Android internet permission
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          if not manifest.exists():
+              raise SystemExit("Generated AndroidManifest.xml was not found")
+
+          content = manifest.read_text()
+          permission = '<uses-permission android:name="android.permission.INTERNET" />'
+          if "android.permission.INTERNET" not in content:
+              marker = "<manifest"
+              position = content.find(marker)
+              if position < 0:
+                  raise SystemExit("Opening manifest tag was not found")
+              tag_end = content.find(">", position)
+              if tag_end < 0:
+                  raise SystemExit("Opening manifest tag is incomplete")
+              content = content[:tag_end + 1] + "\\n    " + permission + content[tag_end + 1:]
+              manifest.write_text(content)
+
+          print("Android INTERNET permission is present")
+          PY
+
+      - name: Set Android compile SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
+          gradle_file = next((path for path in candidates if path.exists()), None)
+          if gradle_file is None:
+              raise SystemExit("Android app Gradle file was not generated")
+
+          content = gradle_file.read_text()
+          updated, count = re.subn(
+              r"(?m)^(\s*compileSdk\s*=\s*)flutter\.compileSdkVersion\s*$",
+              r"\g<1>36",
+              content,
+          )
+          if count == 0:
+              updated, count = re.subn(
+                  r"(?m)^(\s*compileSdkVersion\s+)flutter\.compileSdkVersion\s*$",
+                  r"\g<1>36",
+                  content,
+              )
+          if count == 0:
+              raise SystemExit("Could not find Flutter-generated compileSdk setting")
+
+          gradle_file.write_text(updated)
+          print(f"Updated {gradle_file}: compileSdk = 36")
+          PY
+
+      - name: Generate valid transparent Sakura mascot GIF
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 tool/generate_mascot.py
+          file assets/sakura_mascot.gif
+      - name: Generate animated Sakura wallpapers for each menu
+        run: |
+          python3 tool/generate_wallpapers.py
+          python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          files = sorted(Path("assets/wallpapers").glob("*.gif"))
+          expected = {"ringkasan.gif", "produk.gif", "transaksi.gif", "keuangan.gif"}
+          actual = {p.name for p in files}
+          if actual != expected:
+              raise SystemExit(f"Wallpaper files mismatch: {actual}")
+          for path in files:
+              with Image.open(path) as im:
+                  if not getattr(im, "is_animated", False) or im.n_frames < 2:
+                      raise SystemExit(f"{path} is not animated")
+                  print(f"{path}: {im.size}, {im.n_frames} frames")
+          PY
+          file assets/wallpapers/*.gif
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Set Android plugin compile SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import re
+
+          root = Path(os.environ.get("PUB_CACHE", str(Path.home() / ".pub-cache"))) / "hosted" / "pub.dev"
+          if not root.exists():
+              raise SystemExit(f"Pub cache directory not found: {root}")
+
+          files = list(root.rglob("build.gradle")) + list(root.rglob("build.gradle.kts"))
+          changed = []
+          for path in files:
+              original = path.read_text()
+              lines = original.splitlines(keepends=True)
+              updated_lines = []
+              file_changed = False
+
+              for line in lines:
+                  if re.match(r"^\s*compileSdk(?:Version)?\b", line):
+                      indent = re.match(r"^\s*", line).group(0)
+                      newline = "\n" if line.endswith("\n") else ""
+                      if path.name.endswith(".kts"):
+                          new_line = f"{indent}compileSdk = 36{newline}"
+                      else:
+                          declaration = "compileSdkVersion" if re.match(r"^\s*compileSdkVersion\b", line) else "compileSdk"
+                          new_line = f"{indent}{declaration} 36{newline}"
+                      if new_line != line:
+                          file_changed = True
+                      updated_lines.append(new_line)
+                  else:
+                      updated_lines.append(line)
+
+              if file_changed:
+                  path.write_text("".join(updated_lines))
+                  changed.append(str(path))
+
+          print(f"Scanned {len(files)} Android plugin Gradle files")
+          print(f"Updated {len(changed)} files:")
+          print("\n".join(changed) if changed else "(none needed; declarations already use SDK 36)")
+          if not files:
+              raise SystemExit("No Android plugin Gradle files were found")
+          PY
+
+      - name: Analyze Dart code
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Run automated tests
+        run: flutter test --reporter expanded
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stockflow-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14

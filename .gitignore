@@ -1,0 +1,22 @@
+# Dart / Flutter
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Android / Gradle
+.gradle/
+**/captures/
+**/local.properties
+**/.cxx/
+**/*.keystore
+**/key.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store

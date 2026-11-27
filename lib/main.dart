@@ -438,7 +438,7 @@ class _HomePageState extends State<HomePage> {
   int get revenue => movements.where((e) => e['type'] == 'OUT' && (e['is_void'] as int? ?? 0) == 0).fold(0, (a, e) => a + ((e['actual_received'] as int?) ?? (e['total'] as int))); 
   int get expectedRevenue => movements.where((e) => e['type'] == 'OUT' && (e['is_void'] as int? ?? 0) == 0).fold(0, (a, e) => a + (e['total'] as int));
   int get cogs => movements.where((e) => e['type'] == 'OUT' && (e['is_void'] as int? ?? 0) == 0).fold(0, (a, e) => a + ((e['qty'] as int) * (e['unit_cost'] as int)));
-  int get grossProfit => revenue - cogs;
+  int get grossProfit => movements.where((e) => e['type'] == 'OUT' && (e['is_void'] as int? ?? 0) == 0).fold(0, (a, e) => a + (e['profit'] as int));
   List<Map<String, Object?>> get reportMovements => movements.where((e) {
     if ((e['is_void'] as int? ?? 0) == 1) return false;
     final dt = DateTime.tryParse(e['created_at'] as String? ?? '');

@@ -133,7 +133,7 @@ class StockDb {
     final root = await getDatabasesPath();
     _db = await openDatabase(
       p.join(root, 'stockflow.db'),
-      version: 7,
+      version: 8,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE products(
@@ -205,9 +205,19 @@ class StockDb {
         if (oldVersion < 6) {
           await db.execute('ALTER TABLE products ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0');
         }
-        if (oldVersion < 7) {
-          await db.execute('ALTER TABLE movements ADD COLUMN actual_received INTEGER NOT NULL DEFAULT 0');
-          await db.execute('UPDATE movements SET actual_received = total WHERE type = \'OUT\'');
+        // Pastikan kolom tersedia meskipun perangkat pernah memakai build
+        // dengan nomor versi 7 yang belum membawa migrasi actual_received.
+        final movementColumns = await db.rawQuery('PRAGMA table_info(movements)');
+        final hasActualReceived = movementColumns.any(
+          (column) => column['name'] == 'actual_received',
+        );
+        if (!hasActualReceived) {
+          await db.execute(
+            'ALTER TABLE movements ADD COLUMN actual_received INTEGER NOT NULL DEFAULT 0',
+          );
+          await db.execute(
+            "UPDATE movements SET actual_received = total WHERE type = 'OUT'",
+          );
         }
       },
     );

@@ -901,7 +901,7 @@ class _HomePageState extends State<HomePage> {
         DropdownButtonFormField<int>(initialValue: selected, isExpanded: true, decoration: const InputDecoration(labelText: 'Produk'),
           items: products.map((e) => DropdownMenuItem(value: e['id'] as int, child: Text(e['name'] as String, overflow: TextOverflow.ellipsis))).toList(),
           onChanged: (v) { if (v != null) setLocal(() { selected = v; updateUnit(); }); }),
-        _field(qty, 'Jumlah unit', number: true), _field(unit, type == 'IN' ? 'Modal per unit' : 'Harga jual per unit', number: true),
+        _field(qty, 'Jumlah unit', number: true, onChanged: () => setLocal(() {})), _field(unit, type == 'IN' ? 'Modal per unit' : 'Harga jual per unit', number: true, onChanged: () => setLocal(() {})),
         if (type == 'OUT') ...[
           _field(actualReceived, 'Uang aktual diterima (boleh Rp0)', number: true),
           Builder(builder: (_) {
@@ -1027,13 +1027,14 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Widget _field(TextEditingController c, String label, {bool number = false}) {
+  Widget _field(TextEditingController c, String label, {bool number = false, VoidCallback? onChanged}) {
     final moneyField = number && (label.toLowerCase().contains('harga') ||
         label.toLowerCase().contains('modal') || label.toLowerCase().contains('nominal'));
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: TextField(
         controller: c,
+        onChanged: onChanged == null ? null : (_) => onChanged(),
         keyboardType: number ? TextInputType.number : TextInputType.text,
         inputFormatters: number ? [ThousandsSeparatorInputFormatter()] : null,
         decoration: InputDecoration(labelText: label, prefixText: moneyField ? 'Rp ' : null),

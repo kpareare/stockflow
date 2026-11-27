@@ -133,7 +133,7 @@ class StockDb {
     final root = await getDatabasesPath();
     _db = await openDatabase(
       p.join(root, 'stockflow.db'),
-      version: 8,
+      version: 9,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE products(
@@ -162,6 +162,7 @@ class StockDb {
             unit_price INTEGER NOT NULL,
             total INTEGER NOT NULL,
             profit INTEGER NOT NULL,
+            actual_received INTEGER NOT NULL DEFAULT 0,
             supplier TEXT NOT NULL DEFAULT '',
             payment TEXT NOT NULL DEFAULT '',
             note TEXT NOT NULL DEFAULT '',

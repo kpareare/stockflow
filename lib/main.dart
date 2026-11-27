@@ -133,7 +133,7 @@ class StockDb {
     final root = await getDatabasesPath();
     _db = await openDatabase(
       p.join(root, 'stockflow.db'),
-      version: 6,
+      version: 7,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE products(
@@ -205,6 +205,10 @@ class StockDb {
         if (oldVersion < 6) {
           await db.execute('ALTER TABLE products ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0');
         }
+        if (oldVersion < 7) {
+          await db.execute('ALTER TABLE movements ADD COLUMN actual_received INTEGER NOT NULL DEFAULT 0');
+          await db.execute('UPDATE movements SET actual_received = total WHERE type = \'OUT\'');
+        }
       },
     );
     return _db!;
@@ -232,6 +236,7 @@ class StockDb {
     required int productId, required String productName, required String type,
     required int qty, required int unitCost, required int unitPrice,
     required String supplier, required String payment, required String note,
+    int? actualReceived,
   }) async {
     final db = await database;
     await db.transaction((txn) async {
@@ -240,7 +245,7 @@ class StockDb {
       final current = (rows.first['stock'] as int?) ?? 0;
       final next = type == 'IN' ? current + qty : current - qty;
       if (next < 0) throw Exception('Stok tidak mencukupi. Stok tersedia: $current');
-      if (qty <= 0 || (type != 'IN' && type != 'OUT') || unitCost < 0 || unitPrice < 0) {
+      if (qty <= 0 || (type != 'IN' && type != 'OUT') || unitCost < 0 || unitPrice < 0 || (actualReceived ?? 0) < 0) {
         throw Exception('Data transaksi tidak valid.');
       }
       final total = qty * (type == 'IN' ? unitCost : unitPrice);
@@ -261,7 +266,7 @@ class StockDb {
       await txn.insert('movements', {
         'product_id': productId, 'product_name': productName, 'type': type,
         'qty': qty, 'unit_cost': unitCost, 'unit_price': unitPrice,
-        'total': total, 'profit': profit, 'supplier': supplier,
+        'total': total, 'profit': profit, 'actual_received': type == 'OUT' ? (actualReceived ?? total) : 0, 'supplier': supplier,
         'payment': payment, 'note': note, 'created_at': DateTime.now().toIso8601String(), 'sync_dirty': 1,
       });
     });
@@ -430,7 +435,8 @@ class _HomePageState extends State<HomePage> {
 
   int get stockUnits => products.fold(0, (a, e) => a + ((e['stock'] as int?) ?? 0));
   int get stockValue => products.fold(0, (a, e) => a + ((e['stock'] as int) * (e['cost'] as int)));
-  int get revenue => movements.where((e) => e['type'] == 'OUT' && (e['is_void'] as int? ?? 0) == 0).fold(0, (a, e) => a + (e['total'] as int));
+  int get revenue => movements.where((e) => e['type'] == 'OUT' && (e['is_void'] as int? ?? 0) == 0).fold(0, (a, e) => a + ((e['actual_received'] as int?) ?? (e['total'] as int))); 
+  int get expectedRevenue => movements.where((e) => e['type'] == 'OUT' && (e['is_void'] as int? ?? 0) == 0).fold(0, (a, e) => a + (e['total'] as int));
   int get cogs => movements.where((e) => e['type'] == 'OUT' && (e['is_void'] as int? ?? 0) == 0).fold(0, (a, e) => a + ((e['qty'] as int) * (e['unit_cost'] as int)));
   int get grossProfit => revenue - cogs;
   List<Map<String, Object?>> get reportMovements => movements.where((e) {
@@ -589,7 +595,9 @@ class _HomePageState extends State<HomePage> {
       ]),
     const SizedBox(height: 18),
     _sectionCard('Performa penjualan', [
-      _line('Omzet', money.format(revenue)),
+      _line('Uang aktual diterima', money.format(revenue)),
+      _line('Uang seharusnya diterima', money.format(expectedRevenue)),
+      _line('Seharusnya keuntungan diterima', money.format(grossProfit), positive: grossProfit >= 0),
       _line('HPP terjual', money.format(cogs)),
       _line('Laba kotor', money.format(grossProfit), positive: grossProfit >= 0),
     ]),
@@ -678,7 +686,7 @@ class _HomePageState extends State<HomePage> {
       leading: CircleAvatar(backgroundColor: cancelled ? Colors.grey.shade200 : incoming ? const Color(0xFFE4F7ED) : const Color(0xFFFFECEC),
         child: Icon(cancelled ? Icons.block : incoming ? Icons.south_west_rounded : Icons.north_east_rounded, color: cancelled ? Colors.grey : incoming ? Colors.green : Colors.red)),
       title: Text(e['product_name'] as String, style: TextStyle(fontWeight: FontWeight.w700, decoration: cancelled ? TextDecoration.lineThrough : null)),
-      subtitle: Text('${cancelled ? 'DIBATALKAN • ' : ''}${incoming ? 'Stok masuk' : 'Penjualan'} • ${dt == null ? '-' : dateFmt.format(dt)}'),
+      subtitle: Text('${cancelled ? 'DIBATALKAN • ' : ''}${incoming ? 'Stok masuk' : 'Penjualan'} • ${dt == null ? '-' : dateFmt.format(dt)}${incoming ? '' : '\\nAktual: ${money.format((e['actual_received'] as int?) ?? (e['total'] as int))} • Selisih: ${money.format(((e['actual_received'] as int?) ?? (e['total'] as int)) - (e['total'] as int))}'}'),
       trailing: cancelled ? const Text('Batal', style: TextStyle(color: Colors.grey)) : Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
         Text('${incoming ? '+' : '-'}${e['qty']}', style: TextStyle(fontWeight: FontWeight.w800, color: incoming ? Colors.green : Colors.red)),
         Text(money.format(e['total']), style: const TextStyle(fontSize: 11)),
@@ -713,9 +721,10 @@ class _HomePageState extends State<HomePage> {
     const Text('Ringkasan keuangan', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
     const SizedBox(height: 14),
     _sectionCard('Penjualan & laba', [
-      _line('Total omzet', money.format(revenue)),
+      _line('Uang aktual diterima', money.format(revenue)),
+      _line('Uang seharusnya diterima', money.format(expectedRevenue)),
       _line('HPP barang terjual', money.format(cogs)),
-      _line('Laba kotor', money.format(grossProfit), positive: grossProfit >= 0),
+      _line('Seharusnya keuntungan diterima', money.format(grossProfit), positive: grossProfit >= 0),
       _line('Biaya operasional', money.format(expenseTotal)),
       const Divider(),
       _line('Laba bersih', money.format(grossProfit - expenseTotal), positive: grossProfit - expenseTotal >= 0),
@@ -873,10 +882,12 @@ class _HomePageState extends State<HomePage> {
     }
     int selected = products.first['id'] as int; String type = 'IN';
     final qty = TextEditingController(text: '1'); final unit = TextEditingController();
+    final actualReceived = TextEditingController();
     final supplier = TextEditingController(); final note = TextEditingController(); String payment = 'Tunai';
     void updateUnit() {
       final item = products.firstWhere((e) => e['id'] == selected);
       unit.text = '${type == 'IN' ? item['cost'] : item['price']}';
+      if (type == 'OUT') actualReceived.text = '${_int(qty.text) * (item['price'] as int)}';
     }
     updateUnit();
     final ok = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setLocal) => AlertDialog(
@@ -891,6 +902,18 @@ class _HomePageState extends State<HomePage> {
           items: products.map((e) => DropdownMenuItem(value: e['id'] as int, child: Text(e['name'] as String, overflow: TextOverflow.ellipsis))).toList(),
           onChanged: (v) { if (v != null) setLocal(() { selected = v; updateUnit(); }); }),
         _field(qty, 'Jumlah unit', number: true), _field(unit, type == 'IN' ? 'Modal per unit' : 'Harga jual per unit', number: true),
+        if (type == 'OUT') ...[
+          _field(actualReceived, 'Uang aktual diterima (boleh Rp0)', number: true),
+          Builder(builder: (_) {
+            final expected = _int(qty.text) * _int(unit.text);
+            final actual = _int(actualReceived.text);
+            return Column(children: [
+              _line('Uang seharusnya diterima', money.format(expected)),
+              _line('Selisih pembayaran', money.format(actual - expected), positive: actual >= expected),
+              _line('Seharusnya keuntungan diterima', money.format(_int(qty.text) * (_int(unit.text) - (products.firstWhere((e) => e['id'] == selected)['cost'] as int)))),
+            ]);
+          }),
+        ],
         if (type == 'IN') _field(supplier, 'Supplier (opsional)'),
         if (type == 'OUT') DropdownButtonFormField<String>(initialValue: payment, decoration: const InputDecoration(labelText: 'Pembayaran'),
           items: ['Tunai', 'Transfer', 'QRIS', 'E-wallet', 'Lainnya'].map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
@@ -907,6 +930,7 @@ class _HomePageState extends State<HomePage> {
         await StockDb.instance.saveMovement(productId: selected, productName: item['name'] as String, type: type,
           qty: q, unitCost: type == 'IN' ? _int(unit.text) : item['cost'] as int,
           unitPrice: type == 'OUT' ? _int(unit.text) : item['price'] as int,
+          actualReceived: type == 'OUT' ? _int(actualReceived.text) : null,
           supplier: supplier.text.trim(), payment: payment, note: note.text.trim());
         await refresh();
       } catch (e) {
@@ -916,14 +940,14 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> exportCsv() async {
-    final rows = <String>['Tanggal,Jenis,Produk,Jumlah,HPP per unit,Harga jual per unit,Total,Laba'];
+    final rows = <String>['Tanggal,Jenis,Produk,Jumlah,HPP per unit,Harga jual per unit,Uang seharusnya,Uang aktual,Selisih,Seharusnya keuntungan'];
     for (final e in reportMovements) {
       final dt = DateTime.tryParse(e['created_at'] as String? ?? '');
       String cell(Object? v) => '"${(v ?? '').toString().replaceAll('"', '""')}"';
       rows.add([
         cell(dt == null ? '' : dateFmt.format(dt)),
         cell(e['type'] == 'IN' ? 'Masuk' : 'Penjualan'), cell(e['product_name']),
-        e['qty'], e['unit_cost'], e['unit_price'], e['total'], e['profit'],
+        e['qty'], e['unit_cost'], e['unit_price'], e['total'], (e['actual_received'] ?? e['total']), ((e['actual_received'] ?? e['total']) as int) - (e['total'] as int), e['profit'],
       ].join(','));
     }
     final content = '\uFEFF${rows.join('\n')}';

@@ -1,11 +1,15 @@
 -- Add actual received cash to sales movements.
--- Existing sales are initialized as fully paid to preserve historical totals.
+-- Backfill old records once while the new column is still nullable.
 alter table public.movements
-  add column if not exists actual_received bigint not null default 0;
+  add column if not exists actual_received bigint;
 
 update public.movements
 set actual_received = total
-where type = 'OUT' and actual_received = 0;
+where actual_received is null;
+
+alter table public.movements
+  alter column actual_received set default 0,
+  alter column actual_received set not null;
 
 alter table public.movements
   drop constraint if exists movements_actual_received_nonnegative;

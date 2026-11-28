@@ -40,7 +40,7 @@ class RemoteTheme {
   });
   static Timer? _timer;
   static const String _configUrl =
-      'https://raw.githubusercontent.com/aliefridho-netizen/stockflow-android/main/assets/theme.json';
+      'https://raw.githubusercontent.com/kpareare/stockflow/main/assets/theme.json';
 
   static Color color(String key, Color fallback) {
     final value = config.value[key]?.toString().replaceFirst('#', '');

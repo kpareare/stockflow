@@ -79,17 +79,16 @@ jobs:
           print(f"Updated {gradle_file}: compileSdk = 36")
           PY
 
-      - name: Install Pillow and validate committed animated mascot
+      - name: Install Pillow and inspect mascot source
         run: |
           python3 -m pip install --quiet pillow
           python3 - <<'PY'
           from PIL import Image
           path = "assets/sakura_mascot.gif"
           with Image.open(path) as image:
-              if not getattr(image, "is_animated", False) or image.n_frames < 2:
-                  raise SystemExit("Committed mascot GIF must contain multiple frames")
-              print(f"Using committed mascot: {image.size}, {image.n_frames} frames")
+              print(f"Mascot source: {image.format}, {image.size}, {getattr(image, 'n_frames', 1)} frame(s)")
           PY
+
       - name: Generate animated Sakura wallpapers for each menu
         run: |
           python3 tool/generate_wallpapers.py

@@ -4,13 +4,34 @@ import math
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets"
-source = Image.open(ASSETS / "sakura_mascot.gif")
-source_frames = []
-for index in range(getattr(source, "n_frames", 1)):
-    source.seek(index)
-    frame = source.convert("RGBA")
-    # Keep the full transparent character; the source GIF is the animated mascot.
-    source_frames.append(frame.copy())
+
+def load_mascot_frames():
+    # The committed GIF can be truncated/corrupt. Decode every frame eagerly;
+    # if decoding fails, fall back to the still character artwork and animate
+    # it with a gentle floating motion in the generated wallpaper.
+    gif_path = ASSETS / "sakura_mascot.gif"
+    try:
+        frames = []
+        with Image.open(gif_path) as source:
+            for index in range(getattr(source, "n_frames", 1)):
+                source.seek(index)
+                frames.append(source.convert("RGBA").copy())
+        if frames:
+            print(f"Loaded animated mascot GIF: {len(frames)} frames")
+            return frames
+    except (OSError, ValueError) as error:
+        print(f"GIF decode failed ({error}); using still character fallback")
+
+    fallback = ASSETS / "sakura_character.webp"
+    try:
+        with Image.open(fallback) as source:
+            frame = source.convert("RGBA").copy()
+        print(f"Loaded fallback character image: {fallback}")
+        return [frame]
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Cannot decode mascot GIF or fallback WebP: {error}")
+
+source_frames = load_mascot_frames()
 
 W, H, FRAMES = 480, 854, 24
 SCENES = {
@@ -39,8 +60,7 @@ def blossom(draw, x, y, scale=1.0, alpha=130):
     r = 3 * scale
     draw.ellipse((x-r, y-r, x+r, y+r), fill=(255, 220, 144, alpha))
 
-def draw_scene(draw, scene, frame):
-    # Soft anime-inspired landscape layers, sakura trees and glowing details.
+def draw_scene(draw, scene):
     if scene in ("garden", "sakura"):
         draw.ellipse((-170, 410, 350, 1040), fill=(255, 255, 255, 65))
         draw.ellipse((210, 450, 720, 1050), fill=(255, 255, 255, 72))
@@ -49,7 +69,6 @@ def draw_scene(draw, scene, frame):
             draw.ellipse((x-r, y-r, x+r, y+r), fill=(255, 153, 192, 72))
         for x, y in [(40, 300), (105, 385), (360, 340), (430, 455), (210, 235)]:
             blossom(draw, x, y, 1.2, 120)
-        # distant hill silhouettes
         draw.arc((-120, 470, 310, 800), 190, 345, fill=(132, 169, 148, 90), width=8)
         draw.arc((180, 440, 620, 800), 195, 350, fill=(132, 169, 148, 85), width=8)
     elif scene == "shop":
@@ -76,13 +95,11 @@ for name, (top, bottom, scene) in SCENES.items():
     for frame_index in range(FRAMES):
         im = gradient(top, bottom)
         draw = ImageDraw.Draw(im, "RGBA")
-        draw_scene(draw, scene, frame_index)
-        # Floating petals move diagonally across the wallpaper.
+        draw_scene(draw, scene)
         for k in range(24):
             x = (k * 97 + frame_index * (2 + k % 4)) % W
             y = (k * 67 + frame_index * (3 + k % 3)) % H
             draw.ellipse((x-5, y-8, x+5, y+8), fill=(255, 119, 174, 150))
-        # Cycle through the actual GIF frames, with a gentle floating motion.
         mascot = source_frames[frame_index % len(source_frames)]
         scale = min(250 / mascot.width, 315 / mascot.height)
         size = (max(1, round(mascot.width * scale)), max(1, round(mascot.height * scale)))
